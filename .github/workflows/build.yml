@@ -96,7 +96,8 @@ jobs:
             echo "::error::Signing key '$fpr' does not match apt/key.asc ($committed)"
             exit 1
           fi
-          scripts/build-apt-repo.sh debs site "$fpr"
+          REPO_URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" \
+            scripts/build-apt-repo.sh debs site "$fpr"
           cp apt/key.asc site/key.asc
           rm -rf "$GNUPGHOME"
 

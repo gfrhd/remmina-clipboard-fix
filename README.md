@@ -15,7 +15,7 @@ build fails and an issue is opened.
 
 ```bash
 sudo curl -fsSLo /etc/apt/keyrings/remmina-clipboard-fix.asc https://gfrhd.github.io/remmina-clipboard-fix/key.asc
-echo "deb [signed-by=/etc/apt/keyrings/remmina-clipboard-fix.asc] https://gfrhd.github.io/remmina-clipboard-fix stable main" | sudo tee /etc/apt/sources.list.d/remmina-clipboard-fix.list
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/remmina-clipboard-fix.asc] https://gfrhd.github.io/remmina-clipboard-fix stable main" | sudo tee /etc/apt/sources.list.d/remmina-clipboard-fix.list
 sudo apt update && sudo apt upgrade
 ```
 

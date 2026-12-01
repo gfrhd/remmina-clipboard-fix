@@ -1,0 +1,29 @@
+diff --git a/plugins/rdp/rdp_cliprdr.c b/plugins/rdp/rdp_cliprdr.c
+index c2ec693d0..807704d2d 100644
+--- a/plugins/rdp/rdp_cliprdr.c
++++ b/plugins/rdp/rdp_cliprdr.c
+@@ -343,14 +343,19 @@ static UINT remmina_rdp_cliprdr_server_format_list(CliprdrClientContext *context
+ 
+ 	/* Keep only one DIB format, if present */
+ 	if (has_dib_level) {
++		guint dib_info = (has_dib_level == 5) ? CF_DIBV5 : CF_DIB;
++		guint png_info;
+ 		GdkAtom atom = gdk_atom_intern("image/bmp", TRUE);
+-		if (has_dib_level == 5)
+-			gtk_target_list_add(list, atom, 0, CF_DIBV5);
+-		else
+-			gtk_target_list_add(list, atom, 0, CF_DIB);
++		gtk_target_list_add(list, atom, 0, dib_info);
++
++		/* Also offer the same data as image/png, for applications
++		 * (Electron, browsers, ...) that do not accept image/bmp.
++		 * Skip it if the server already provides a real PNG format. */
++		GdkAtom png_atom = gdk_atom_intern("image/png", FALSE);
++		if (!gtk_target_list_find(list, png_atom, &png_info))
++			gtk_target_list_add(list, png_atom, 0, dib_info);
+ 	}
+ 
+-
+ 	REMMINA_PLUGIN_DEBUG("gp=%p: sending ClientFormatListResponse to server", gp);
+ #if FREERDP_VERSION_MAJOR >= 3
+ 	formatListResponse.common.msgType = CB_FORMAT_LIST_RESPONSE;

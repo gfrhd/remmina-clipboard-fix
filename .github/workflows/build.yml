@@ -1,0 +1,108 @@
+name: build
+
+on:
+  schedule:
+    - cron: "17 5 * * *"   # daily: rebuild when Ubuntu ships a new remmina
+  push:
+    branches: [main]
+    paths: ["patches/**", "scripts/**", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      built: ${{ steps.decide.outputs.built }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Is there a new Ubuntu remmina?
+        id: decide
+        env:
+          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          upstream=$(docker run --rm ubuntu:24.04 sh -c '
+            sed -i "s/^Types: deb\$/Types: deb deb-src/" /etc/apt/sources.list.d/ubuntu.sources
+            apt-get update -qq >/dev/null && apt-cache showsrc remmina | sed -n "s/^Version: //p" | sort -V | tail -n1')
+          published=$(curl -fsSL "$PAGES_URL/dists/stable/main/binary-amd64/Packages" 2>/dev/null \
+            | sed -n 's/^Version: \(.*\)+clipboardfix[0-9]*$/\1/p' | sort -V | tail -n1 || true)
+          echo "ubuntu=$upstream published=$published event=$GITHUB_EVENT_NAME"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$upstream" = "$published" ]; then
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build patched packages
+        if: steps.decide.outputs.built == 'true'
+        run: scripts/build-in-docker.sh dist
+
+      - uses: actions/upload-artifact@v7
+        if: steps.decide.outputs.built == 'true'
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+      - name: Open an issue when the build breaks (patch no longer applies?)
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Build failed against the new Ubuntu remmina" \
+            --body "The scheduled build failed, most likely because patches/ no longer applies. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  publish:
+    needs: build
+    if: needs.build.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb
+          path: debs
+
+      - name: Build and sign the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils gnupg
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          fpr=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/{print $10; exit}')
+          committed=$(gpg --batch --with-colons --show-keys apt/key.asc | awk -F: '/^fpr/{print $10; exit}')
+          if [ -z "$fpr" ] || [ "$fpr" != "$committed" ]; then
+            echo "::error::Signing key '$fpr' does not match apt/key.asc ($committed)"
+            exit 1
+          fi
+          scripts/build-apt-repo.sh debs site "$fpr"
+          cp apt/key.asc site/key.asc
+          rm -rf "$GNUPGHOME"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
